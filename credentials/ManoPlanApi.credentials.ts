@@ -13,7 +13,7 @@ export class ManoPlanApi implements ICredentialType {
 
 	icon: Icon = { light: 'file:../icons/manoplan.svg', dark: 'file:../icons/manoplan.dark.svg' };
 
-	documentationUrl = 'https://github.com/aprochiner/manoplan-n8n#credentials';
+	documentationUrl = 'https://github.com/manoplan/manoplan-n8n#credentials';
 
 	properties: INodeProperties[] = [
 		{
