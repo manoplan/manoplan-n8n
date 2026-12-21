@@ -2,7 +2,12 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHmac } = require('node:crypto');
 const { toCalendarDate, toIdList, toUtcDateTime } = require('../dist/nodes/ManoPlan/helpers.js');
-const { isValidSignature } = require('../dist/nodes/ManoPlanTrigger/signature.js');
+const {
+	isDuplicateDelivery,
+	isFreshDelivery,
+	isValidSignature,
+	MAX_DELIVERY_AGE_MS,
+} = require('../dist/nodes/ManoPlanTrigger/signature.js');
 
 test('calendar dates pass through and timestamps are cut to their date', () => {
 	assert.equal(toCalendarDate('2026-01-15', 'From'), '2026-01-15');
@@ -34,4 +39,31 @@ test('webhook signatures are verified over the raw body', () => {
 	assert.equal(isValidSignature(body, '', signature), false);
 	assert.equal(isValidSignature(undefined, 'secret', signature), false);
 	assert.equal(isValidSignature(body, 'secret', 'sha256=00'), false);
+});
+
+test('deliveries older than the retry window or without a timestamp are stale', () => {
+	const now = Date.parse('2026-12-21T12:00:00.000Z');
+	assert.equal(isFreshDelivery('2026-12-21T11:59:00.000Z', now), true);
+	assert.equal(isFreshDelivery('2026-12-21T02:00:00.000Z', now), true);
+	assert.equal(isFreshDelivery('2026-12-20T11:59:59.000Z', now), false);
+	assert.equal(isFreshDelivery('2026-12-21T12:10:00.000Z', now), false);
+	assert.equal(isFreshDelivery(undefined, now), false);
+	assert.equal(isFreshDelivery('gestern', now), false);
+});
+
+test('a delivery ID is accepted once and forgotten after the retry window', () => {
+	const seen = {};
+	assert.equal(isDuplicateDelivery(seen, 'd1', 1000), false);
+	assert.equal(isDuplicateDelivery(seen, 'd1', 2000), true);
+	assert.equal(isDuplicateDelivery(seen, 'd2', 2000), false);
+	assert.equal(isDuplicateDelivery(seen, 'd3', 1000 + MAX_DELIVERY_AGE_MS + 1), false);
+	assert.deepEqual(Object.keys(seen).sort(), ['d2', 'd3']);
+});
+
+test('the list of remembered deliveries stays bounded', () => {
+	const seen = {};
+	for (let index = 0; index < 1200; index++) isDuplicateDelivery(seen, `d${index}`, index);
+	assert.equal(Object.keys(seen).length, 1000);
+	assert.equal('d0' in seen, false);
+	assert.equal('d1199' in seen, true);
 });
