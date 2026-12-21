@@ -1,0 +1,18 @@
+{
+	"node": "n8n-nodes-manoplan.manoPlanTrigger",
+	"nodeVersion": "1.0",
+	"codexVersion": "1.0",
+	"categories": ["Productivity", "Sales"],
+	"resources": {
+		"credentialDocumentation": [
+			{
+				"url": "https://github.com/aprochiner/manoplan-n8n#credentials"
+			}
+		],
+		"primaryDocumentation": [
+			{
+				"url": "https://github.com/aprochiner/manoplan-n8n#readme"
+			}
+		]
+	}
+}
