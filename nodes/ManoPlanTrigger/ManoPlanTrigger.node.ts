@@ -6,7 +6,7 @@ import type {
 	IWebhookResponseData,
 } from 'n8n-workflow';
 import { NodeConnectionTypes } from 'n8n-workflow';
-import { isDuplicateDelivery, isFreshDelivery, isValidSignature } from './signature';
+import { isValidSignature, judgeDelivery, type DeliveryMemory } from './signature';
 
 const firstHeader = (value: string | string[] | undefined): string | undefined =>
 	Array.isArray(value) ? value[0] : value;
@@ -101,19 +101,16 @@ export class ManoPlanTrigger implements INodeType {
 		}
 
 		const body = this.getBodyData();
-		const now = Date.now();
-		if (!isFreshDelivery(body.createdAt, now)) {
-			response.status(401).json({ message: 'Delivery is too old' });
-			return { noWebhookResponse: true };
-		}
-
 		// ManoPlan delivers at least once; a delivery that already started the
 		// workflow is acknowledged without starting it again.
 		const deliveryId = String(body.id ?? '');
-		const staticData = this.getWorkflowStaticData('node');
-		const seen = (staticData.seenDeliveries ?? {}) as Record<string, number>;
-		staticData.seenDeliveries = seen;
-		if (deliveryId === '' || isDuplicateDelivery(seen, deliveryId, now)) {
+		const memory = this.getWorkflowStaticData('node') as DeliveryMemory;
+		const verdict = judgeDelivery(memory, deliveryId, body.createdAt, Date.now());
+		if (verdict === 'stale') {
+			response.status(401).json({ message: 'Delivery is too old' });
+			return { noWebhookResponse: true };
+		}
+		if (verdict === 'duplicate') {
 			response.status(200).json({ duplicate: true });
 			return { noWebhookResponse: true };
 		}

@@ -67,7 +67,7 @@ ManoPlan's API cannot register webhooks yet, so the endpoint is set up once by h
 
 Every delivery is verified with HMAC-SHA256 over the raw request body. Deliveries with a missing or wrong signature are answered with `401` and do not start the workflow. Events that are not selected in the node are acknowledged and ignored.
 
-ManoPlan delivers at least once. The trigger remembers the delivery IDs of the last 24 hours and acknowledges a repeated delivery without starting the workflow again. Deliveries older than 24 hours are rejected. The `deliveryId` field is part of the output.
+ManoPlan delivers at least once. The trigger remembers delivery IDs for 24 hours and acknowledges a repeated delivery without starting the workflow again. Deliveries older than 24 hours are rejected. This check is best-effort: two identical deliveries arriving at the same moment can both start the workflow, so use the `deliveryId` field if a step must never run twice.
 
 Each endpoint has its own secret, so use one credential per trigger node.
 

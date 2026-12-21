@@ -3,10 +3,10 @@ const assert = require('node:assert/strict');
 const { createHmac } = require('node:crypto');
 const { toCalendarDate, toIdList, toUtcDateTime } = require('../dist/nodes/ManoPlan/helpers.js');
 const {
-	isDuplicateDelivery,
-	isFreshDelivery,
 	isValidSignature,
+	judgeDelivery,
 	MAX_DELIVERY_AGE_MS,
+	MAX_REMEMBERED_DELIVERIES,
 } = require('../dist/nodes/ManoPlanTrigger/signature.js');
 
 test('calendar dates pass through and timestamps are cut to their date', () => {
@@ -41,29 +41,39 @@ test('webhook signatures are verified over the raw body', () => {
 	assert.equal(isValidSignature(body, 'secret', 'sha256=00'), false);
 });
 
-test('deliveries older than the retry window or without a timestamp are stale', () => {
-	const now = Date.parse('2026-12-21T12:00:00.000Z');
-	assert.equal(isFreshDelivery('2026-12-21T11:59:00.000Z', now), true);
-	assert.equal(isFreshDelivery('2026-12-21T02:00:00.000Z', now), true);
-	assert.equal(isFreshDelivery('2026-12-20T11:59:59.000Z', now), false);
-	assert.equal(isFreshDelivery('2026-12-21T12:10:00.000Z', now), false);
-	assert.equal(isFreshDelivery(undefined, now), false);
-	assert.equal(isFreshDelivery('gestern', now), false);
+const NOW = Date.parse('2026-12-21T12:00:00.000Z');
+const at = (offsetMs) => new Date(NOW + offsetMs).toISOString();
+
+test('deliveries outside the retry window or without ID or timestamp are stale', () => {
+	assert.equal(judgeDelivery({}, 'a', at(-60_000), NOW), 'accept');
+	assert.equal(judgeDelivery({}, 'b', at(-10 * 3_600_000), NOW), 'accept');
+	assert.equal(judgeDelivery({}, 'c', at(-MAX_DELIVERY_AGE_MS - 1000), NOW), 'stale');
+	assert.equal(judgeDelivery({}, 'd', at(10 * 60_000), NOW), 'stale');
+	assert.equal(judgeDelivery({}, 'e', undefined, NOW), 'stale');
+	assert.equal(judgeDelivery({}, 'f', 'gestern', NOW), 'stale');
+	assert.equal(judgeDelivery({}, '', at(0), NOW), 'stale');
 });
 
-test('a delivery ID is accepted once and forgotten after the retry window', () => {
-	const seen = {};
-	assert.equal(isDuplicateDelivery(seen, 'd1', 1000), false);
-	assert.equal(isDuplicateDelivery(seen, 'd1', 2000), true);
-	assert.equal(isDuplicateDelivery(seen, 'd2', 2000), false);
-	assert.equal(isDuplicateDelivery(seen, 'd3', 1000 + MAX_DELIVERY_AGE_MS + 1), false);
-	assert.deepEqual(Object.keys(seen).sort(), ['d2', 'd3']);
+test('a delivery is accepted once for as long as it would pass the age check', () => {
+	const memory = {};
+	const createdAt = at(0);
+	assert.equal(judgeDelivery(memory, 'd1', createdAt, NOW), 'accept');
+	assert.equal(judgeDelivery(memory, 'd1', createdAt, NOW + 1000), 'duplicate');
+	// Right up to the age limit the ID is still remembered ...
+	assert.equal(judgeDelivery(memory, 'd1', createdAt, NOW + MAX_DELIVERY_AGE_MS), 'duplicate');
+	// ... and afterwards the age check rejects the replay.
+	assert.equal(judgeDelivery(memory, 'd1', createdAt, NOW + MAX_DELIVERY_AGE_MS + 1), 'stale');
 });
 
-test('the list of remembered deliveries stays bounded', () => {
-	const seen = {};
-	for (let index = 0; index < 1200; index++) isDuplicateDelivery(seen, `d${index}`, index);
-	assert.equal(Object.keys(seen).length, 1000);
-	assert.equal('d0' in seen, false);
-	assert.equal('d1199' in seen, true);
+test('when memory overflows, dropped deliveries cannot be replayed', () => {
+	const memory = {};
+	for (let index = 0; index <= MAX_REMEMBERED_DELIVERIES; index++) {
+		assert.equal(judgeDelivery(memory, `d${index}`, at(index), NOW + index), 'accept');
+	}
+	assert.equal(Object.keys(memory.seen).length, MAX_REMEMBERED_DELIVERIES);
+	assert.equal('d0' in memory.seen, false);
+	const later = NOW + MAX_REMEMBERED_DELIVERIES + 1;
+	assert.equal(judgeDelivery(memory, 'd0', at(0), later), 'stale');
+	assert.equal(judgeDelivery(memory, 'd1', at(1), later), 'duplicate');
+	assert.equal(judgeDelivery(memory, 'new', at(MAX_REMEMBERED_DELIVERIES + 1), later), 'accept');
 });

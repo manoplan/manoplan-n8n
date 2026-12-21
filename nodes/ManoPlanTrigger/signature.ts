@@ -25,34 +25,56 @@ export function isValidSignature(
  */
 export const MAX_DELIVERY_AGE_MS = 24 * 60 * 60 * 1000;
 const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
-const MAX_REMEMBERED_DELIVERIES = 1000;
+export const MAX_REMEMBERED_DELIVERIES = 5000;
 
-/** `createdAt` is part of the signed body, so it cannot be changed by a replay. */
-export function isFreshDelivery(createdAt: unknown, now: number): boolean {
-	const created = typeof createdAt === 'string' ? Date.parse(createdAt) : Number.NaN;
-	if (Number.isNaN(created)) return false;
-	return created <= now + MAX_CLOCK_SKEW_MS && now - created <= MAX_DELIVERY_AGE_MS;
+export interface DeliveryMemory {
+	/** Delivery ID → time after which the freshness check rejects it anyway. */
+	seen?: Record<string, number>;
+	/** Deliveries created at or before this time are rejected, see below. */
+	staleBefore?: number;
 }
 
+export type DeliveryVerdict = 'accept' | 'duplicate' | 'stale';
+
 /**
- * Records a delivery ID and reports whether it was seen before. `seen` maps
- * delivery IDs to the time they were first received and is pruned in place.
+ * Decides whether a signed delivery may start the workflow.
+ *
+ * `createdAt` is part of the signed body, so a replay cannot change it. An ID
+ * is remembered until its delivery would fail the age check on its own, so
+ * there is no gap between forgetting an ID and rejecting its replay. If more
+ * deliveries arrive within a day than can be remembered, the oldest IDs are
+ * dropped and everything created up to that point is rejected from then on:
+ * a late retry may be lost, but a replay is never accepted.
+ *
+ * n8n's workflow static data has no atomic "set if absent", so two identical
+ * deliveries arriving at the same moment can both be accepted.
  */
-export function isDuplicateDelivery(
-	seen: Record<string, number>,
+export function judgeDelivery(
+	memory: DeliveryMemory,
 	deliveryId: string,
+	createdAt: unknown,
 	now: number,
-): boolean {
-	for (const [id, receivedAt] of Object.entries(seen)) {
-		if (now - receivedAt > MAX_DELIVERY_AGE_MS) delete seen[id];
+): DeliveryVerdict {
+	const created = typeof createdAt === 'string' ? Date.parse(createdAt) : Number.NaN;
+	if (deliveryId === '' || Number.isNaN(created)) return 'stale';
+	if (created > now + MAX_CLOCK_SKEW_MS || now - created > MAX_DELIVERY_AGE_MS) return 'stale';
+	if (memory.staleBefore !== undefined && created <= memory.staleBefore) return 'stale';
+
+	const seen = (memory.seen ??= {});
+	for (const [id, expiresAt] of Object.entries(seen)) {
+		if (expiresAt < now) delete seen[id];
 	}
-	if (deliveryId in seen) return true;
+	if (deliveryId in seen) return 'duplicate';
 
 	const ids = Object.keys(seen);
 	if (ids.length >= MAX_REMEMBERED_DELIVERIES) {
 		ids.sort((a, b) => seen[a] - seen[b]);
-		for (const id of ids.slice(0, ids.length - MAX_REMEMBERED_DELIVERIES + 1)) delete seen[id];
+		for (const id of ids.slice(0, ids.length - MAX_REMEMBERED_DELIVERIES + 1)) {
+			const droppedCreatedAt = seen[id] - MAX_DELIVERY_AGE_MS - MAX_CLOCK_SKEW_MS;
+			memory.staleBefore = Math.max(memory.staleBefore ?? 0, droppedCreatedAt);
+			delete seen[id];
+		}
 	}
-	seen[deliveryId] = now;
-	return false;
+	seen[deliveryId] = created + MAX_DELIVERY_AGE_MS + MAX_CLOCK_SKEW_MS;
+	return 'accept';
 }
