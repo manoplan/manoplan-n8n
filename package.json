@@ -1,6 +1,6 @@
 {
 	"name": "n8n-nodes-manoplan",
-	"version": "0.1.0",
+	"version": "1.0.0",
 	"description": "n8n community node for ManoPlan, the scheduling and dispatch software for trade businesses",
 	"license": "MIT",
 	"homepage": "https://github.com/manoplan/manoplan-n8n",
